@@ -1,0 +1,25 @@
+{
+  "model_type": "vexel_synapse_v20",
+  "quantization": {
+    "group_size": 64,
+    "bits": 4,
+    "mode": "affine"
+  },
+  "d_model": 128,
+  "n_layers": 8,
+  "n_heads": 4,
+  "kv_latent_dim": 32,
+  "mla_every": 4,
+  "adapters": {
+    "gui_grounder": "adapter_gui_grounder.safetensors",
+    "code_runner": "adapter_code_runner.safetensors",
+    "doc_ocr": "adapter_doc_ocr.safetensors",
+    "research_analyst": "adapter_research_analyst.safetensors",
+    "ui_bbox_verifier": "adapter_ui_bbox_verifier.safetensors",
+    "json_repair": "adapter_json_repair.safetensors",
+    "safety_auditor": "adapter_safety_auditor.safetensors",
+    "context_compactor": "adapter_context_compactor.safetensors",
+    "ephemeral_ttt": "adapter_ephemeral_ttt.safetensors"
+  },
+  "macos_wired_memory_tip": "sudo sysctl iogpu.wired_limit_mb=4096"
+}

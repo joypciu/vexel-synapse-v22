@@ -1,0 +1,21 @@
+{
+  "runtime": "ExecuTorch",
+  "target_version": "1.6",
+  "model_name": "Vexel-1.5B-v21-Continuum",
+  "artifact_format": ".pte",
+  "android_delegates": [
+    "XNNPACK (ARM64 NEON INT4/INT8)",
+    "QNN (Qualcomm Hexagon NPU)",
+    "Vulkan GPU"
+  ],
+  "ios_delegates": [
+    "CoreML (Apple Neural Engine)",
+    "MPS GPU"
+  ],
+  "quantization": "8da4w (Dynamic INT8 activations + INT4 group-wise weights)",
+  "static_prefill_seq_len": 12,
+  "recommended_cli": [
+    "pip install executorch==1.6 torchao",
+    "python -m executorch.examples.models.llama.export_llama --checkpoint vexel_mini_v21.pt --params config.json -X -qmode 8da4w --output_name vexel_v21_xnnpack.pte"
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "container_format": "litertlm",
+  "litert_lm_target_version": "0.20.0",
+  "model_name": "Vexel-1.5B-v20-Synapse",
+  "signatures": [
+    "prefill_stateful",
+    "decode_stateful"
+  ],
+  "prefill_torchscript": "vexel_prefill_stateful.pt",
+  "decode_torchscript": "vexel_decode_stateful.pt",
+  "zero_tracer_warnings": true,
+  "reproducible_build_env": "SOURCE_DATE_EPOCH=1764288000",
+  "llm_npu_executor_metadata": {
+    "enable_neon_for_npu_greedy_sampling": true,
+    "use_hw_masking_for_npu": true,
+    "use_hw_cache_update_for_npu": true,
+    "use_hw_ple_for_npu": false
+  },
+  "state_shapes": {
+    "mla_latents": [
+      2,
+      1,
+      76,
+      32
+    ],
+    "delta_states": [
+      6,
+      1,
+      4,
+      32,
+      32
+    ],
+    "conv_states": [
+      6,
+      1,
+      128,
+      3
+    ]
+  },
+  "model_info": {
+    "capabilities": [
+      "text",
+      "vision",
+      "function_calling",
+      "subagent_lora"
+    ],
+    "min_android_api": 31,
+    "recommended_apps": [
+      "Google AI Edge Gallery",
+      "PocketPal AI",
+      "Termux llama-server"
+    ],
+    "matryoshka_embedding_dims": [
+      32,
+      64,
+      128
+    ]
+  },
+  "recommended_cli": [
+    "pip install litert-torch litert-lm==0.20.0",
+    "SOURCE_DATE_EPOCH=1764288000 litert-lm-builder --prefill vexel_prefill.tflite --decode vexel_decode.tflite --output vexel_v20_synapse.litertlm"
+  ]
+}

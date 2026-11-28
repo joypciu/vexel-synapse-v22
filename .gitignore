@@ -1,0 +1,22 @@
+# Archives & local workspaces
+*.zip
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+vexel_workspace/
+.vexel_history.log
+
+# Android / Gradle build outputs
+*.apk
+*.aab
+.gradle/
+**/build/
+local.properties
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
