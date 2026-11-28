@@ -51,7 +51,7 @@ _OS_BRIGHTNESS_RE = re.compile(r"\b(?:set|adjust|change)\s+(?:the\s+)?(?:screen\
 _OS_OPEN_APP_RE = re.compile(r"\b(?:open|launch|start)\s+(?:app\s+)?(notepad|calculator|calc|chrome|edge|firefox|explorer|terminal|powershell|cmd|finder|safari|settings)\b", re.I)
 _OS_KEY_COMBO_RE = re.compile(r"\b(?:press|send\s+shortcut|hotkey)\s+([a-z0-9]+(?:\+[a-z0-9]+)+)\b", re.I)
 
-_FS_LIST_RE = re.compile(r"\b(list|show|what)\b.*\b(files?|workspace|folder|directory)\b", re.I)
+_FS_LIST_RE = re.compile(r"\b(list|show|what|check)\b.*\b(files?|workspace|folder|directory)\b", re.I)
 _FS_READ_RE = re.compile(r"\b(read|open|show|cat|inspect)\b\s+(?:file\s+)?((?:[A-Za-z0-9_\-\.\/]+\.[A-Za-z][A-Za-z0-9]{0,4})|(?:[A-Za-z0-9_\-\.]*\/[A-Za-z0-9_\-\.\/]+))", re.I)
 _FS_WRITE_RE = re.compile(
     r"\b(write|create|save)\b\s+(?:a\s+)?(?:file\s+)?(?:called\s+)?([A-Za-z0-9_\-\.\/]+\.[A-Za-z][A-Za-z0-9]{0,4})\s+(?:with|containing|:)\s+(.+)$",
@@ -62,7 +62,11 @@ _FS_WRITE_TO_RE = re.compile(
     re.I | re.S,
 )
 _FS_SEARCH_RE = re.compile(
-    r"""\b(search|find|grep)\b\s+(?:for\s+)?['"]?([A-Za-z0-9_\-\.\s]{2,40})['"]?(?:\s+in\s+(?:workspace|files?))?$""",
+    r"""\b(search|find|grep)\b(?:\s+(?:in\s+)?(?:the\s+)?(?:workspace|files?))?\s+(?:for\s+)?['"]?([A-Za-z0-9_\-\.\s]{2,40})['"]?(?:\s+in\s+(?:the\s+)?(?:workspace|files?))?$""",
+    re.I,
+)
+_VISION_INSPECT_RE = re.compile(
+    r"\b(what(?:'s| is)\s+on\s+(?:my\s+)?screen|inspect\s+(?:my\s+)?(?:pc\s+)?screen|capture\s+screen|analyze\s+(?:my\s+)?screen|vision\s+(?:check|inspect|analyze|roi)|active\s+app\s+and\s+screen|screen\s+size|check\s+os\s+status|clickable\s+targets|propose\s+(?:vision\s+)?roi)\b",
     re.I,
 )
 _MEM_GREP_RE = re.compile(
@@ -79,10 +83,10 @@ _FOLLOWUP_DEEP_RE = re.compile(
 )
 _MISSION_START_RE = re.compile(r"\bstart\s+mission\s*[:\-]\s*(.*)$", re.I)
 _MISSION_CMD_RE = re.compile(r"\b(mission\s+status|next\s+mission\s+step|run\s+next\s+step|pause\s+mission|resume\s+mission|run\s+all\s+mission\s+steps)\b", re.I)
-_EXPLICIT_AGENT_RE = re.compile(r"^(?:/agent|multi-?agent\s*:|agent\s*:)\s*(.+)$", re.I | re.S)
+_EXPLICIT_AGENT_RE = re.compile(r"^(?:/agent|multi-?agent\s*:|agent\s*:)\s*(.+)$|\b(?:run|execute|use)\s+(?:a\s+)?(?:multi-?agent|sub-?agents?)\s+(?:plan|workflow|swarm)?\s*(?:to\s+)?(.+)$", re.I | re.S)
 
 _ACTION_START_RE = re.compile(
-    r"^(?:read|write|create|save|list|search|find|grep|calculate|compute|sum|add|multiply|divide|subtract|enable|disable|open|launch|set|mute|unmute|toggle|fold|show|press|turn)\b",
+    r"^(?:read|write|create|save|list|search|find|grep|calculate|compute|sum|add|multiply|divide|subtract|enable|disable|open|launch|set|mute|unmute|toggle|fold|show|press|turn|capture|inspect|analyze|check)\b",
     re.I,
 )
 
@@ -94,9 +98,10 @@ class AdaptRouter:
         clean = user_text.strip()
         use_soft = active_history_len >= 4
 
-        m_ag = _EXPLICIT_AGENT_RE.match(clean)
+        m_ag = _EXPLICIT_AGENT_RE.search(clean)
         if m_ag:
-            step = DynamicWorkflowStep(1, "multi_agent", m_ag.group(1).strip(), "multi_agent", {"goal": m_ag.group(1).strip()})
+            goal = (m_ag.group(1) or m_ag.group(2) or clean).strip()
+            step = DynamicWorkflowStep(1, "multi_agent", goal, "multi_agent", {"goal": goal})
             return RoutingDecision("multi_agent", False, use_soft, False, [step], "Explicit multi-agent orchestration requested")
 
         m_ms = _MISSION_START_RE.search(clean)
@@ -131,6 +136,10 @@ class AdaptRouter:
 
             if _FOLD_RE.search(c):
                 steps.append(DynamicWorkflowStep(len(steps) + 1, "context_fold", c, "standard", {}))
+                continue
+
+            if _VISION_INSPECT_RE.search(c):
+                steps.append(DynamicWorkflowStep(len(steps) + 1, "vision_inspect", c, "standard", {"goal": c}))
                 continue
 
             m_mg = _MEM_GREP_RE.search(c)

@@ -465,15 +465,17 @@ class VexelChatEngine:
         )
 
     def _run_multi_agent(self, goal: str) -> tuple[str, bool, Dict[str, Any]]:
-        if not self.llm_client.is_available():
-            return (
-                "Multi-agent generative mode needs an OpenAI-compatible LLM backend (such as local `llama-server` at "
-                "`http://127.0.0.1:8080/v1/chat/completions`). Launch with `--llm-url <endpoint>` or set `VEXEL_LLM_URL`.",
-                False,
-                {"multi_agent_offline": True, "llm_url": self.llm_client.chat_url},
-            )
         recent = [{"role": m.role, "content": m.content} for m in self.history[-6:]]
-        res = self.multi_agent.run(goal, recent_history=recent)
+        if not self.llm_client.is_available():
+            res = self.multi_agent.run_local_swarm(
+                goal,
+                router=self.router,
+                step_executor=self._execute_single_step,
+                model=self.model,
+                recent_history=recent,
+            )
+        else:
+            res = self.multi_agent.run(goal, recent_history=recent)
         trace = {
             "multi_agent": True,
             "model": res.model,
@@ -485,6 +487,50 @@ class VexelChatEngine:
             "tool_trace": res.tool_trace[-8:],
         }
         return res.reply, res.executed, trace
+
+    @torch.no_grad()
+    def _run_vision_inspect(self, goal: str) -> tuple[str, bool, Dict[str, Any]]:
+        snap = self.os_bridge.capture_screen()
+        frame = snap.frame.to(self.model.device)
+        coarse_tokens, cache_hit = self.model.vision.encode_coarse(frame)
+        roi_box, roi_conf = self.model.vision.propose_roi(coarse_tokens)
+        roi_tokens = self.model.vision.encode_roi(frame, roi_box)
+        pruned_tokens = self.model.vision.elastic_prune(coarse_tokens, target_tokens=16)
+
+        mean_luma = round(float(frame.mean().item()), 4)
+        std_contrast = round(float(frame.std().item()), 4)
+        px1 = int(round(roi_box[0] * snap.width))
+        py1 = int(round(roi_box[1] * snap.height))
+        px2 = int(round(roi_box[2] * snap.width))
+        py2 = int(round(roi_box[3] * snap.height))
+        clickable = [e.label for e in snap.accessibility_tree if e.clickable and e.label][:8]
+        wifi_str = "ON" if getattr(self.os_bridge, "wifi_enabled", False) else "OFF"
+
+        summary = (
+            f"**PC Vision & OS Inspection** (`{snap.platform}`):\n"
+            f"- **Active Window:** `{snap.active_app}` | **Screen:** `{snap.width}x{snap.height}` | **Wi-Fi:** `{wifi_str}`\n"
+            f"- **Vision Encoder:** coarse=`{coarse_tokens.shape[1]}` tokens -> elastic_pruned=`{pruned_tokens.shape[1]}` tokens, "
+            f"ROI_tokens=`{roi_tokens.shape[1]}` (mean_luma=`{mean_luma}`, contrast=`{std_contrast}`)\n"
+            f"- **Proposed Focus ROI:** `({px1}, {py1}) -> ({px2}, {py2})` (conf=`{roi_conf:.3f}`)\n"
+            f"- **Visible UI Targets ({len(clickable)}):** {', '.join(f'`{c}`' for c in clickable) if clickable else '(none exposed by UIA)'}"
+        )
+        self.continuum.last_file_content = summary
+        self.blackboard.write("vision.last_inspect", summary, "vision_operator", "gui_grounder")
+        return summary, True, {
+            "vision": True,
+            "platform": snap.platform,
+            "active_app": snap.active_app,
+            "resolution": f"{snap.width}x{snap.height}",
+            "coarse_tokens": int(coarse_tokens.shape[1]),
+            "pruned_tokens": int(pruned_tokens.shape[1]),
+            "roi_tokens": int(roi_tokens.shape[1]),
+            "roi_box_px": [px1, py1, px2, py2],
+            "roi_conf": round(roi_conf, 4),
+            "mean_luma": mean_luma,
+            "std_contrast": std_contrast,
+            "cache_hit": cache_hit,
+            "ui_targets": clickable,
+        }
 
     def _run_mission_control(self, params: Dict[str, Any]) -> tuple[str, bool, Dict[str, Any]]:
         op = str(params.get("op", "status"))
@@ -559,6 +605,9 @@ class VexelChatEngine:
     ) -> tuple[str, bool, Dict[str, Any]]:
         if step.domain == "multi_agent":
             return self._run_multi_agent(str(step.params.get("goal", step.action_text)))
+
+        if step.domain == "vision_inspect":
+            return self._run_vision_inspect(str(step.params.get("goal", step.action_text)))
 
         if step.domain == "mission_control":
             return self._run_mission_control(step.params)
@@ -639,12 +688,17 @@ class VexelChatEngine:
                 fname = str(step.params["path"])
                 content = str(step.params["content"])
                 if self.continuum.last_calc is not None:
-                    content = re.sub(
-                        r"\b(the\s+(?:last\s+)?result|that\s+result|\{\{last_calc\}\})\b",
-                        str(self.continuum.last_calc),
-                        content,
-                        flags=re.I,
-                    )
+                    if content.strip().lower() in ("it", "that", "result", "the result", "the last result", "that result", "{{last_calc}}"):
+                        content = str(self.continuum.last_calc)
+                    else:
+                        content = re.sub(
+                            r"\b(the\s+(?:last\s+)?result|that\s+result|\{\{last_calc\}\})\b",
+                            str(self.continuum.last_calc),
+                            content,
+                            flags=re.I,
+                        )
+                elif self.continuum.last_file_content is not None and content.strip().lower() in ("it", "that", "the report", "the summary"):
+                    content = str(self.continuum.last_file_content)
                 r = self.mcp.invoke("fs_write", "doc_ocr", {"path": fname, "content": content})
                 if r["ok"]:
                     self.continuum.last_file_path = fname

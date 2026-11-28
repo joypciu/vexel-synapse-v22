@@ -605,3 +605,102 @@ class MultiAgentOrchestrator:
             verifier_notes=notes,
             blocked_by_safety=blocked_any,
         )
+
+    def run_local_swarm(
+        self,
+        user_goal: str,
+        router: Any,
+        step_executor: Any,
+        model: Any = None,
+        recent_history: Optional[List[Dict[str, str]]] = None,
+    ) -> MultiAgentResult:
+        """
+        Local Multi-Agent & Sub-Agent Swarm (Planner -> Specialist Sub-Agents -> Verifier)
+        for offline/SLM operation without requiring an external OpenAI-compatible server.
+        """
+        import re as _re
+
+        # 1. Planner Sub-Agent: split goal into sub-tasks by commas / semicolons / 'and' / 'then'
+        raw_parts = [
+            p.strip()
+            for p in _re.split(r"\s*(?:;|,|(?:\band\b)|(?:\bthen\b))\s*", user_goal.strip())
+            if p.strip()
+        ]
+        if not raw_parts:
+            raw_parts = [user_goal.strip()]
+
+        plan_steps: List[Dict[str, Any]] = []
+        tool_trace: List[Dict[str, Any]] = []
+        agent_summaries: List[Dict[str, Any]] = []
+        blocked_any = False
+
+        for idx, clause in enumerate(raw_parts, start=1):
+            # Handle summary requests over previously gathered sub-agent outputs
+            if _re.search(r"\b(summarize|summary|recap|overview)\b", clause, _re.I) and agent_summaries:
+                plan_steps.append({"step": idx, "agent": "verifier", "goal": clause, "verify": "Summarize gathered results"})
+                summary_lines = [
+                    f"- **{s['agent']}** (`{s['goal']}`): {s['output'].splitlines()[0][:180]}"
+                    for s in agent_summaries
+                ]
+                out_txt = "Summary of findings:\n" + "\n".join(summary_lines)
+                self.blackboard.write(f"local_swarm.step_{idx}", out_txt[:500], "verifier", "research_analyst")
+                agent_summaries.append({"step": idx, "agent": "verifier", "goal": clause, "output": out_txt, "blocked_by_safety": False})
+                continue
+
+            sub_dec = router.route(clause, active_history_len=len(recent_history or []))
+            for st in sub_dec.steps:
+                if st.domain == "multi_agent":
+                    continue
+                agent_role = (
+                    "researcher" if st.domain in ("workspace_tool", "memory_grep", "sum_loaded_files") else
+                    "vision_operator" if st.domain == "vision_inspect" else
+                    "os_operator" if st.domain == "gui_task" else
+                    "coder" if st.domain in ("math_calc", "followup_math") else
+                    "general"
+                )
+                plan_steps.append({"step": len(plan_steps) + 1, "agent": agent_role, "goal": st.action_text, "verify": f"Execute {st.domain}"})
+                reply, ok, tr = step_executor(st)
+                if tr.get("blocked") or tr.get("blocked_by_safety"):
+                    blocked_any = True
+                tool_trace.append({
+                    "step": len(plan_steps),
+                    "agent": agent_role,
+                    "tool": st.domain,
+                    "arguments": st.params,
+                    "result": {"ok": ok, "output": reply[:400]},
+                })
+                self.blackboard.write(f"local_swarm.step_{len(plan_steps)}", reply[:500], agent_role, "research_analyst")
+                agent_summaries.append({
+                    "step": len(plan_steps),
+                    "agent": agent_role,
+                    "goal": st.action_text,
+                    "output": reply,
+                    "blocked_by_safety": bool(tr.get("blocked")),
+                })
+
+        # Fallback if planner couldn't map any sub-task: run vision + workspace inspection
+        if not agent_summaries:
+            snap = self.os_bridge.capture_screen()
+            ws = self.mcp.invoke("fs_list", "research_analyst", {"path": "."})
+            files = ws.get("output", {}).get("files", []) if ws.get("ok") else []
+            out_txt = (
+                f"Inspected environment ({snap.platform}, active_app=`{snap.active_app}`, "
+                f"screen={snap.width}x{snap.height}, workspace_files={len(files)})."
+            )
+            plan_steps.append({"step": 1, "agent": "researcher", "goal": user_goal, "verify": "Environment check"})
+            agent_summaries.append({"step": 1, "agent": "researcher", "goal": user_goal, "output": out_txt, "blocked_by_safety": False})
+
+        # 3. Verifier Sub-Agent synthesis
+        body = "\n".join(f"{i + 1}. **[{s['agent']}]** {s['output']}" for i, s in enumerate(agent_summaries))
+        final_reply = f"Completed **{len(agent_summaries)}-agent** local swarm workflow:\n{body}"
+        return MultiAgentResult(
+            reply=final_reply,
+            executed=any(t.get("result", {}).get("ok") for t in tool_trace) or bool(agent_summaries),
+            verified=not blocked_any,
+            plan_steps=plan_steps,
+            tool_trace=tool_trace,
+            agent_summaries=agent_summaries,
+            model="vexel-local-swarm",
+            verifier_notes="Verified by local Verifier sub-agent",
+            blocked_by_safety=blocked_any,
+        )

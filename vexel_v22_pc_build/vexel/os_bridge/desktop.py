@@ -202,6 +202,21 @@ class WindowsOSBridge(OSBridgeBase):
                     )
             except Exception:
                 pass
+
+        if active_app == "desktop":
+            try:
+                import ctypes  # pragma: no cover
+
+                hwnd = ctypes.windll.user32.GetForegroundWindow()
+                if hwnd:
+                    length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+                    if length > 0:
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        ctypes.windll.user32.GetWindowTextW(hwnd, buf, length + 1)
+                        if buf.value.strip():
+                            active_app = buf.value.strip()[:64]
+            except Exception:
+                pass
         return active_app, elements
 
     def capture_screen(self) -> ScreenSnapshot:
